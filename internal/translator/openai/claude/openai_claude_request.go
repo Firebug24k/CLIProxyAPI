@@ -28,9 +28,18 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 	// Model mapping
 	out, _ = sjson.SetBytes(out, "model", modelName)
 
-	// Max tokens
+	// Max tokens — newer OpenAI models (gpt-5*, o1*, o3*, o4-*) reject
+	// the legacy max_tokens field with HTTP 400 unsupported_parameter and
+	// require max_completion_tokens instead. Pick the right field based
+	// on the model name. Older OpenAI-compatible models (gpt-4o, gpt-4,
+	// gpt-3.5*) continue to accept max_tokens. Patched 2026-05-24 for
+	// openclaude→gpt-5.2 compatibility via the fleet model toggle.
 	if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
-		out, _ = sjson.SetBytes(out, "max_tokens", maxTokens.Int())
+		field := "max_tokens"
+		if isNewerOpenAIModel(modelName) {
+			field = "max_completion_tokens"
+		}
+		out, _ = sjson.SetBytes(out, field, maxTokens.Int())
 	}
 
 	// Temperature
@@ -482,4 +491,17 @@ func convertClaudeToolResultContent(content gjson.Result) (string, bool) {
 	}
 
 	return content.Raw, false
+}
+
+// isNewerOpenAIModel reports whether the OpenAI-compatible model requires
+// max_completion_tokens instead of max_tokens. Matches gpt-5*, o1*, o3*,
+// and o4-* prefixes (case-insensitive). Added 2026-05-24.
+func isNewerOpenAIModel(model string) bool {
+	m := strings.ToLower(model)
+	for _, p := range []string{"gpt-5", "o1", "o3", "o4-"} {
+		if strings.HasPrefix(m, p) {
+			return true
+		}
+	}
+	return false
 }
